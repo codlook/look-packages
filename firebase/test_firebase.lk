@@ -1,8 +1,8 @@
 use file;
-use "C:/Users/msi/Desktop/look/packages/firebase/firebase.lk";
+use "firebase.lk";
 
 // Service Account JSON içeriğini oku
-$sa_json = file::read("C:/Users/msi/Desktop/look/examples/testlook-e8f98-firebase-adminsdk-fbsvc-b8f1e08483.json");
+$sa_json = file::read(env("FIREBASE_SA"));
 $db = firebase_init($sa_json, "testlook-e8f98");
 print("Firebase bağlantısı hazır: " . $db["project_id"] . "\n\n");
 

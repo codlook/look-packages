@@ -322,6 +322,11 @@ function image_crop($img, $x, $y, $cw, $chh) {
     $ch = $img["ch"];
     $sw = $img["w"];
     $src = $img["pix"];
+    // Bölge resmin dışına taşarsa açık hata (eskiden içeride "Array index out of bounds" çıkıyordu).
+    if ($x < 0 || $y < 0 || $cw < 1 || $chh < 1 || $x + $cw > $sw || $y + $chh > $img["h"]) {
+        throw "image_crop: the region " . $x . "," . $y . " " . $cw . "x" . $chh
+            . " is outside the image (" . $sw . "x" . $img["h"] . ")";
+    }
     $out = inf__zeros($cw * $chh * $ch);
     $ry = 0;
     while ($ry < $chh) {

@@ -1,4 +1,4 @@
-# Runs every package against both LOOK lines: LOOK `main` (LOOK 1) and LOOK `v2` (LOOK 2) — the
+# Runs every package against LOOK `main` (the released 1.0.x) and LOOK `v2` (the branch being developed) — the
 # packages have one branch that works on both. The daily run uses LOOK's latest commits, so a LOOK
 # change that breaks a package shows up here within a day (LOOK's own CI does not depend on this
 # repository).

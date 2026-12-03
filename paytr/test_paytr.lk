@@ -1,0 +1,30 @@
+use crypto
+use string
+use "paytr.lk"
+
+function must_throw($name, $cfg) {
+    $post = ["merchant_oid" => "ORDER1", "status" => "success", "total_amount" => "999999"]
+    // the hash a sender who knows no key would compute
+    $post["hash"] = crypto::base64_encode(crypto::hmac_sha256_raw("ORDER1" . "success" . "999999", ""))
+    try { $r = paytr_verify_callback($cfg, $post); print("FAIL " . $name . ": accepted or answered " . $r) }
+    catch ($e) {
+        if (string::contains("" . $e, "is empty or not set")) { print("ok " . $name) } else { print("FAIL " . $name . ": " . $e) }
+    }
+}
+
+must_throw("empty keys", ["merchant_key" => env("LK_TEST_UNSET_KEY"), "merchant_salt" => env("LK_TEST_UNSET_SALT")])
+must_throw("empty key", ["merchant_key" => "", "merchant_salt" => "s"])
+must_throw("empty salt", ["merchant_key" => "k", "merchant_salt" => ""])
+must_throw("missing entries", ["merchant_id" => "1"])
+
+try { paytr_token(["merchant_id" => "1"], ["merchant_oid" => "A"]); print("FAIL paytr_token without keys") }
+catch ($e) {
+    if (string::contains("" . $e, "is empty or not set")) { print("ok paytr_token without keys") } else { print("FAIL paytr_token: " . $e) }
+}
+
+$cfg = ["merchant_key" => "test-key", "merchant_salt" => "test-salt"]
+$post = ["merchant_oid" => "ORDER1", "status" => "success", "total_amount" => "100"]
+$post["hash"] = crypto::base64_encode(crypto::hmac_sha256_raw("ORDER1" . "test-salt" . "success" . "100", "test-key"))
+if (paytr_verify_callback($cfg, $post) == 1) { print("ok correct hash accepted") } else { print("FAIL correct hash rejected") }
+$post["total_amount"] = "101"
+if (paytr_verify_callback($cfg, $post) == 0) { print("ok changed amount rejected") } else { print("FAIL changed amount accepted") }

@@ -77,6 +77,7 @@ optional `currency` (`"TL"`), `no_installment` (`0`), `max_installment` (`0`), `
 
 ## Notes
 
+- `paytr_token` and `paytr_verify_callback` throw when `merchant_key` or `merchant_salt` is empty or missing.
 - **Credentials stay on the server.** `merchant_key` is the HMAC secret; never ship it to the
   browser. `test_mode => 1` while integrating.
 - **Trust only the verified callback.** The `merchant_ok_url` / `merchant_fail_url` redirect is a

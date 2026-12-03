@@ -80,12 +80,20 @@ function paytr_iframe_url($token) {
     return "https://www.paytr.com/odeme/guvenli/" . $token;
 }
 
+// A missing or empty credential must stop here: HMAC accepts an empty key, so anyone could
+// post a notification with a hash that verifies.
+function paytr__need_keys($cfg) {
+    if ($cfg["merchant_key"] == null || $cfg["merchant_key"] == "") { throw "paytr: merchant_key is empty or not set"; }
+    if ($cfg["merchant_salt"] == null || $cfg["merchant_salt"] == "") { throw "paytr: merchant_salt is empty or not set"; }
+}
+
 // paytr_token($cfg, $order) -> {ok, token, url, reason}
 // $order: merchant_oid, email, payment_amount (int, kuruş), user_ip, user_name,
 //         user_address, user_phone, basket ([[name,price,qty],…]) or user_basket,
 //         merchant_ok_url, merchant_fail_url; optional currency("TL"), no_installment(0),
 //         max_installment(0), test_mode(0), lang("tr"), timeout_limit(30), debug_on(0).
 function paytr_token($cfg, $order) {
+    paytr__need_keys($cfg);
     $mid  = "" . $cfg["merchant_id"];
     $key  = "" . $cfg["merchant_key"];
     $salt = "" . $cfg["merchant_salt"];
@@ -157,6 +165,7 @@ function paytr_token($cfg, $order) {
 // total_amount, hash). Verifies the HMAC-SHA256 hash the same way PayTR builds it.
 // On a verified success, answer the request body with "OK" so PayTR stops retrying.
 function paytr_verify_callback($cfg, $post) {
+    paytr__need_keys($cfg);
     $key  = "" . $cfg["merchant_key"];
     $salt = "" . $cfg["merchant_salt"];
     $hashstr = ("" . $post["merchant_oid"]) . $salt . ("" . $post["status"]) . ("" . $post["total_amount"]);

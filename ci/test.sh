@@ -29,6 +29,8 @@ open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(
 PY
 for e in "$T"/app/pkg/*/example.lk; do
     n=$(basename "$(dirname "$e")")
+    # tcmb reads the Central Bank's site, which CI machines do not reach: compiled above, not run here.
+    if [ "$n" = tcmb ] && [ -z "${TCMB_LIVE:-}" ]; then echo "  skip $n/example.lk (needs tcmb.gov.tr; TCMB_LIVE=1 runs it)"; continue; fi
     cp "$e" "$T/app/example.lk"
     if (cd "$T/app" && timeout 60 "$LK" example.lk) > "$T/out" 2>&1 && ! grep -qiE '^(runtime )?error' "$T/out"; then ok "$n/example.lk"
     else bad "$n/example.lk"; tail -4 "$T/out" | sed 's/^/      /'; fi

@@ -8,6 +8,9 @@ payment notification with a timing-safe compare.
 PayTR's hosted page collects the card and moves the money; this package only **constructs and
 verifies the requests around it** — it never handles card data and never executes a payment.
 
+> **Security:** earlier copies of this package accepted an empty or unset merchant key or salt, so a forged payment notification passed verification.
+> It is now an error. If you installed it before, update: `lk install github.com/codlook/look-packages/paytr`
+
 ## Verified
 
 The signing is verified **bit-exact against an independent HMAC-SHA256 oracle** (Python's `hmac`

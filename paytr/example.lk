@@ -49,6 +49,12 @@ if ($res["ok"]) {
 //           "hash"         => request::post("hash")
 //       ]
 //       if (!paytr_verify_callback($cfg, $post)) { response::text("PAYTR bad hash"); return }
-//       if ($post["status"] == "success") { /* mark the order paid — idempotently */ }
-//       response::text("OK")           // PayTR retries until it sees "OK"
+//       if ($post["status"] == "success") {
+//           // The amount and "not handled before" in one statement. total_amount is in kuruş and is
+//           // higher than your amount with interest-bearing instalments, so compare with <=.
+//           db::exec($conn, "UPDATE orders SET status = 'paid' WHERE oid = ? AND status = 'pending' AND amount_kurus <= ?",
+//                    [$post["merchant_oid"], type::to_int($post["total_amount"])])
+//           if (db::affected($conn) == 1) { /* first notification for this order: deliver it */ }
+//       }
+//       response::text("OK")           // PayTR repeats until it sees "OK", and can send it twice
 //   })

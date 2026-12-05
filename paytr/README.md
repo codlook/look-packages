@@ -61,7 +61,14 @@ $res = paytr_token($cfg, [
 # in your callback route (build $post from the POSTed fields):
 $post = ["merchant_oid" => request::post("merchant_oid"), "status" => request::post("status"),
          "total_amount" => request::post("total_amount"), "hash" => request::post("hash")]
-if (paytr_verify_callback($cfg, $post)) { /* trust status; answer "OK" */ }
+if (!paytr_verify_callback($cfg, $post)) { response::text("PAYTR bad hash"); return }
+if ($post["status"] == "success") {
+    # One statement checks the amount and that this order was not handled before.
+    db::exec($conn, "UPDATE orders SET status = 'paid' WHERE oid = ? AND status = 'pending' AND amount_kurus <= ?",
+             [$post["merchant_oid"], type::to_int($post["total_amount"])])
+    if (db::affected($conn) == 1) { /* first notification for this order: deliver it */ }
+}
+response::text("OK")
 ```
 
 ## API
@@ -86,6 +93,12 @@ optional `currency` (`"TL"`), `no_installment` (`0`), `max_installment` (`0`), `
 - **Trust only the verified callback.** The `merchant_ok_url` / `merchant_fail_url` redirect is a
   UX hint the user's browser can forge — mark an order paid **only** from a callback that passes
   `paytr_verify_callback`, and answer that request with exactly `"OK"` so PayTR stops retrying.
+- **Check the amount yourself.** A valid hash says the notification is from PayTR, not that it
+  is for what your order costs. Compare `total_amount` (kuruş) with the amount you stored. With
+  interest-bearing instalments it is **higher** than your `payment_amount`, so require at least
+  your amount, not equality.
+- **The same notification can arrive more than once.** Act only on the first: change the order
+  from `pending` in one statement (above) and still answer `"OK"` to the repeats.
 - **`payment_amount` is in kuruş** (an integer): `1000` = 10.00 TL.
 - Pure LOOK: only the core `crypto::` (HMAC/base64/constant-compare), `http::`, `json::`,
   `string::` and `array::` builtins.

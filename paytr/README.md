@@ -26,6 +26,12 @@ official sources:
 > needs real credentials and a real (test-mode) transaction, which only the merchant can do. The
 > cryptography and request shape are proven; the live round-trip is the one untested link.
 
+## The callback and CSRF
+
+**If your application uses `session::` or `cookie::`**, add `csrf::exempt("/paytr/callback")`: PayTR's
+POST carries no CSRF token and would get `403`. Add it only then, because any use of `csrf::` turns
+the protection on for the whole application. An exempted route cannot use the session or cookies.
+
 ## Install
 
 ```bash

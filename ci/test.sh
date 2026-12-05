@@ -42,6 +42,41 @@ printf '%s\n' 'use "pkg/image/image.lk"' '$img = image_load(file::read("logo.png
 grep -q 'caught: image_crop: the region 100,20 120x100 is outside the image (140x120)' "$T/out" \
     && ok "image_crop outside the image: a clear error" || { bad "image_crop outside the image"; tail -3 "$T/out" | sed 's/^/      /'; }
 
+# stripe: a failure to reach the API is an error the caller sees, never a bare null.
+cat > "$T/stripe.py" <<'PY'
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        status, body = {"/html": (502, b"<html>bad gateway</html>"), "/card": (402, b'{"error":{"type":"card_error"}}'),
+                        "/odd": (500, b'{"detail":"x"}')}.get(self.path, (200, b'{"id":"pi_1"}'))
+        self.send_response(status); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+http.server.HTTPServer(("127.0.0.1", 18096), H).serve_forever()
+PY
+python3 -I "$T/stripe.py" 2>/dev/null & SRV=$!
+for _ in $(seq 1 50); do (echo > /dev/tcp/127.0.0.1/18096) 2>/dev/null && break; sleep 0.1; done
+cat > "$T/app/stripe_t.lk" <<'LK'
+use "pkg/stripe/stripe.lk"
+function show($name, $r) {
+    if ($r == null) { print($name . " null") } else {
+        if ($r["error"] != null) { print($name . " " . $r["error"]["type"]) } else { print($name . " " . $r["id"]) }
+    }
+}
+foreach (["/ok", "/html", "/card", "/odd"] as $p) { show($p, stripe_retrieve("sk_test_x", $p)) }
+LK
+cat > "$T/app/stripe_down.lk" <<'LK'
+use "pkg/stripe/stripe.lk"
+$r = stripe_create_payment_intent("sk_test_x", 1000, "usd")
+if ($r != null && $r["error"] != null) { print("/down " . $r["error"]["type"]) } else { print("/down no error") }
+LK
+(cd "$T/app" && STRIPE_API_BASE=http://127.0.0.1:18096 LOOK_ALLOW_SSRF=1 timeout 30 "$LK" stripe_t.lk
+ STRIPE_API_BASE=http://127.0.0.1:1 LOOK_ALLOW_SSRF=1 timeout 30 "$LK" stripe_down.lk) > "$T/out" 2>&1
+kill $SRV; wait $SRV 2>/dev/null
+for want in "/ok pi_1" "/html api_connection_error" "/card card_error" "/odd api_connection_error" "/down api_connection_error"; do
+    grep -qx "$want" "$T/out" && ok "stripe: $want" || { bad "stripe: wanted '$want'"; grep -E "^${want% *} |rror" "$T/out" | head -3 | sed 's/^/      /'; }
+done
+
 echo "-- package tests --"
 for t in "$T"/app/pkg/*/test_*.lk; do
     n=${t#"$T/app/pkg/"}

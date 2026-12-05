@@ -48,6 +48,20 @@ $session = stripe_create_checkout_session($sk, [
 | `stripe_retrieve($sk, $path)` | `assoc` | GET any resource, e.g. `/v1/charges/ch_123`. |
 | `stripe_request($sk, $method, $path, $params)` | `assoc` | Generic call for anything not wrapped above. |
 
+## Errors
+
+Check `error` before using a result. Stripe's refusals and failures to reach Stripe have the same shape:
+
+```lk
+$pi = stripe_create_payment_intent($sk, 1999, "usd")
+if ($pi["error"] != null) {
+    # $pi["error"]["type"], $pi["error"]["message"]
+}
+```
+
+`api_connection_error` means no usable answer came back. The request may still have reached
+Stripe, so do not treat it as "nothing was charged": look the object up before trying again.
+
 ## Notes
 
 - Nested parameters use Stripe's bracket keys — e.g. `"line_items[0][price]" => "price_123"`.

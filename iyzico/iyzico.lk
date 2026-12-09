@@ -2,6 +2,7 @@ use crypto;
 use json;
 use http;
 use string;
+use type;
 
 // ── Yapılandırma ──────────────────────────────────────────────────────────────
 
@@ -11,6 +12,9 @@ $IYZICO_PRODUCTION_URL = "https://api.iyzipay.com";
 // iyzico_config($api_key, $secret_key [, $sandbox])
 // Döner: config objesi — diğer fonksiyonlara geçirilir
 function iyzico_config($api_key, $secret_key, $sandbox) {
+    // An unset key reads as "", and a signature made with an empty key can be produced by anyone.
+    if ($api_key == null || $api_key == "") { throw "iyzico: api_key is empty or not set"; }
+    if ($secret_key == null || $secret_key == "") { throw "iyzico: secret_key is empty or not set"; }
     if ($sandbox == null) { $sandbox = true; }
     $base_url = $IYZICO_SANDBOX_URL;
     if (!$sandbox) {
@@ -25,7 +29,8 @@ function iyzico_config($api_key, $secret_key, $sandbox) {
 
 // ── İmza üretimi (IYZWSv2) ───────────────────────────────────────────────────
 // Authorization: "IYZWSv2 " + base64("apiKey:X&randomKey:Y&signature:Z")
-// signature = hmac_sha256(randomKey + uri_path + json_body, secretKey) → hex
+// signature = hex(hmac_sha256(randomKey + uri_path + json_body, secretKey)); only the whole
+// "apiKey:..&randomKey:..&signature:.." string is base64 encoded (as in iyzico's own SDKs).
 
 function _iyzico_auth_header($config, $uri_path, $body_json) {
     $rnd = crypto::random_string(12);
@@ -35,10 +40,9 @@ function _iyzico_auth_header($config, $uri_path, $body_json) {
         $data_to_sign = $data_to_sign . $body_json;
     }
 
-    $signature_hex = crypto::hmac_sha256($data_to_sign, $config["secret_key"]);
-    $signature_b64 = crypto::base64_encode($signature_hex);
+    $signature = crypto::hmac_sha256($data_to_sign, $config["secret_key"]);
 
-    $auth_str = "apiKey:" . $config["api_key"] . "&randomKey:" . $rnd . "&signature:" . $signature_b64;
+    $auth_str = "apiKey:" . $config["api_key"] . "&randomKey:" . $rnd . "&signature:" . $signature;
     $auth_b64 = crypto::base64_encode($auth_str);
 
     return "IYZWSv2 " . $auth_b64;
@@ -91,6 +95,27 @@ function _iyzico_get($config, $path) {
     return $result;
 }
 
+// DELETE with a JSON body. http::delete() sends no body, so the request goes through http::stream.
+function _iyzico_delete($config, $path, $payload) {
+    $body = json::encode($payload);
+    $headers = [
+        "Content-Type"          => "application/json",
+        "Accept"                => "application/json",
+        "Authorization"         => _iyzico_auth_header($config, $path, $body),
+        "x-iyzi-client-version" => "iyzipay-look-1.0"
+    ];
+    $res = http::stream("DELETE", $config["base_url"] . $path, $body, $headers,
+                        function($chunk, $got) { return $got . $chunk; }, ["timeout" => 30000, "state" => ""]);
+    if ($res["error"] != null) {
+        return ["status" => "failure", "errorMessage" => $res["error"]];
+    }
+    $result = json::decode($res["state"]);
+    if ($result == null) {
+        return ["status" => "failure", "errorMessage" => "Geçersiz API yanıtı"];
+    }
+    return $result;
+}
+
 // ── Ödeme ─────────────────────────────────────────────────────────────────────
 
 // iyzico_pay($config, $request) → result assoc
@@ -128,14 +153,60 @@ function iyzico_3ds_init($config, $request) {
     return _iyzico_post($config, "/payment/3dsecure/initialize", $request);
 }
 
-// iyzico_3ds_complete($config, $conversation_id, $pay_with_3ds_result) → result
-function iyzico_3ds_complete($config, $conversation_id, $pay_with_3ds_result) {
+// iyzico_3ds_complete($config, $conversation_id, $payment_id, $conversation_data) → result
+// $payment_id and $conversation_data are the fields iyzico POSTs to your callbackUrl. Check that
+// POST with iyzico_verify_callback() first.
+function iyzico_3ds_complete($config, $conversation_id, $payment_id, $conversation_data) {
     $req = [
-        "locale"             => "tr",
-        "conversationId"     => $conversation_id,
-        "payWithNew3dsResult" => $pay_with_3ds_result
+        "locale"         => "tr",
+        "conversationId" => $conversation_id,
+        "paymentId"      => $payment_id
     ];
+    if ($conversation_data != null && $conversation_data != "") { $req["conversationData"] = $conversation_data; }
     return _iyzico_post($config, "/payment/3dsecure/auth", $req);
+}
+
+// ── İmza doğrulama ───────────────────────────────────────────────────────────
+// iyzico signs what it sends: hex(hmac_sha256(values joined with ":", secretKey)).
+
+function _iyzico_signed($config, $values, $signature) {
+    if ($config["secret_key"] == null || $config["secret_key"] == "") { throw "iyzico: secret_key is empty or not set"; }
+    if ($signature == null || $signature == "") { return false; }
+    $data = "";
+    $first = true;
+    foreach ($values as $v) {
+        if (!$first) { $data = $data . ":"; }
+        if ($v != null) { $data = $data . $v; }
+        $first = false;
+    }
+    return crypto::constant_compare(crypto::hmac_sha256($data, $config["secret_key"]), "" . $signature);
+}
+
+// Prices are signed without trailing zeros: "50.00" → "50", "10.50" → "10.5".
+function _iyzico_price($v) {
+    if ($v == null) { return ""; }
+    $s = "" . $v;
+    if (!string::contains($s, ".")) { return $s; }
+    while (string::ends_with($s, "0")) { $s = string::substr($s, 0, string::len($s) - 1); }
+    if (string::ends_with($s, ".")) { $s = string::substr($s, 0, string::len($s) - 1); }
+    return $s;
+}
+
+// iyzico_verify_callback($config, $post) → true/false
+// $post: the fields iyzico POSTs to the 3DS callbackUrl (conversationData, conversationId,
+// mdStatus, paymentId, status, signature). true only says the POST is from iyzico: continue only
+// when status is "success" and mdStatus is "1".
+function iyzico_verify_callback($config, $post) {
+    return _iyzico_signed($config, [$post["conversationData"], $post["conversationId"], $post["mdStatus"],
+                                    $post["paymentId"], $post["status"]], $post["signature"]);
+}
+
+// iyzico_verify_payment($config, $result) → true/false
+// For the answers of iyzico_pay, iyzico_pay_retrieve and iyzico_3ds_complete.
+function iyzico_verify_payment($config, $result) {
+    return _iyzico_signed($config, [$result["paymentId"], $result["currency"], $result["basketId"],
+                                    $result["conversationId"], _iyzico_price($result["paidPrice"]),
+                                    _iyzico_price($result["price"])], $result["signature"]);
 }
 
 // ── İptal ve İade ─────────────────────────────────────────────────────────────
@@ -196,7 +267,7 @@ function iyzico_card_delete($config, $card_user_key, $card_token) {
         "cardUserKey" => $card_user_key,
         "cardToken"   => $card_token
     ];
-    return _iyzico_post($config, "/cardstorage/card/delete", $req);
+    return _iyzico_delete($config, "/cardstorage/card", $req);
 }
 
 // ── Taksit Sorgulama ─────────────────────────────────────────────────────────
@@ -209,7 +280,7 @@ function iyzico_installments($config, $bin_number, $price) {
         "price"     => $price,
         "currency"  => "TRY"
     ];
-    return _iyzico_post($config, "/payment/iyzipos/installment/list/request", $req);
+    return _iyzico_post($config, "/payment/iyzipos/installment", $req);
 }
 
 // ── Yardımcı fonksiyonlar ─────────────────────────────────────────────────────

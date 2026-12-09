@@ -77,6 +77,69 @@ for want in "/ok pi_1" "/html api_connection_error" "/card card_error" "/odd api
     grep -qx "$want" "$T/out" && ok "stripe: $want" || { bad "stripe: wanted '$want'"; grep -E "^${want% *} |rror" "$T/out" | head -3 | sed 's/^/      /'; }
 done
 
+# iyzico: paths, methods, bodies and signatures; the stand-in computes the HMAC on its own.
+cat > "$T/iyzico.py" <<'PY'
+import base64, hashlib, hmac, http.server, json, sys
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def serve(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        auth = self.headers.get("Authorization", "")
+        ok = False
+        if auth.startswith("IYZWSv2 "):
+            p = dict(x.split(":", 1) for x in base64.b64decode(auth[8:]).decode().split("&"))
+            want = hmac.new(b"SECRET", (p["randomKey"] + self.path + body).encode(), hashlib.sha256).hexdigest()
+            ok = p["apiKey"] == "API" and p["signature"] == want
+        sys.stdout.write("REQ %s %s %s %s\n" % (self.command, self.path, "signed" if ok else "BADSIG",
+                         ",".join(sorted(json.loads(body).keys())))); sys.stdout.flush()
+        out = b'{"status":"success"}'
+        self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    do_POST = do_DELETE = serve
+http.server.HTTPServer(("127.0.0.1", 18097), H).serve_forever()
+PY
+python3 -I "$T/iyzico.py" > "$T/iyzico.log" 2>/dev/null & SRV=$!
+for _ in $(seq 1 50); do (echo > /dev/tcp/127.0.0.1/18097) 2>/dev/null && break; sleep 0.1; done
+# signatures iyzico would send, made outside LOOK
+sig() { python3 -c 'import hmac,hashlib,sys; print(hmac.new(b"SECRET", sys.argv[1].encode(), hashlib.sha256).hexdigest())' "$1"; }
+CB=$(sig "data1:conv1:1:pay1:success"); CB_EMPTY=$(sig "::1:22484292:success")
+PAY=$(sig "22416032:TRY:B1:conv1:10.5:50"); PAY_INT=$(sig "1:TRY:B1:c:100:0.1")
+cat > "$T/app/iyz.lk" <<LK
+use "pkg/iyzico/iyzico.lk"
+use json
+\$c = iyzico_config("API", "SECRET", true)
+\$c["base_url"] = "http://127.0.0.1:18097"
+iyzico_pay(\$c, ["price" => "1.0"])
+iyzico_3ds_complete(\$c, "conv1", "pay1", "data1")
+iyzico_installments(\$c, "554960", "100.0")
+\$d = iyzico_card_delete(\$c, "ck", "ct")
+print("delete " . \$d["status"])
+function say(\$n, \$v) { if (\$v) { print("yes " . \$n) } else { print("no " . \$n) } }
+\$p = ["conversationData" => "data1", "conversationId" => "conv1", "mdStatus" => "1", "paymentId" => "pay1", "status" => "success", "signature" => "$CB"]
+say("callback", iyzico_verify_callback(\$c, \$p))
+\$p["mdStatus"] = "0"
+say("callback_changed", iyzico_verify_callback(\$c, \$p))
+say("callback_missing_fields", iyzico_verify_callback(\$c, ["mdStatus" => "1", "paymentId" => "22484292", "status" => "success", "signature" => "$CB_EMPTY"]))
+say("callback_unsigned", iyzico_verify_callback(\$c, ["status" => "success"]))
+say("payment_strings", iyzico_verify_payment(\$c, ["paymentId" => "22416032", "currency" => "TRY", "basketId" => "B1", "conversationId" => "conv1", "paidPrice" => "10.50", "price" => "50.00", "signature" => "$PAY"]))
+\$r = json::decode("{\\"paymentId\\":\\"1\\",\\"currency\\":\\"TRY\\",\\"basketId\\":\\"B1\\",\\"conversationId\\":\\"c\\",\\"paidPrice\\":100.0,\\"price\\":0.10,\\"signature\\":\\"$PAY_INT\\"}")
+say("payment_numbers", iyzico_verify_payment(\$c, \$r))
+\$r["price"] = 0.2
+say("payment_changed", iyzico_verify_payment(\$c, \$r))
+try { iyzico_config("API", env("LK_TEST_UNSET"), true); print("empty_secret accepted") } catch (\$e) { print("empty_secret refused") }
+LK
+(cd "$T/app" && LOOK_ALLOW_SSRF=1 timeout 30 "$LK" iyz.lk) > "$T/out" 2>&1
+kill $SRV; wait $SRV 2>/dev/null
+cat "$T/iyzico.log" >> "$T/out"
+for want in "REQ POST /payment/auth signed currency,installment,locale,paymentChannel,paymentGroup,price" \
+            "REQ POST /payment/3dsecure/auth signed conversationData,conversationId,locale,paymentId" \
+            "REQ POST /payment/iyzipos/installment signed binNumber,currency,locale,price" \
+            "REQ DELETE /cardstorage/card signed cardToken,cardUserKey,locale" "delete success" \
+            "yes callback" "no callback_changed" "yes callback_missing_fields" "no callback_unsigned" \
+            "yes payment_strings" "yes payment_numbers" "no payment_changed" "empty_secret refused"; do
+    grep -qxF "$want" "$T/out" && ok "iyzico: $want" || { bad "iyzico: wanted '$want'"; grep -E "REQ|rror|${want##* }" "$T/out" | head -4 | sed 's/^/      /'; }
+done
+
 echo "-- package tests --"
 for t in "$T"/app/pkg/*/test_*.lk; do
     n=${t#"$T/app/pkg/"}

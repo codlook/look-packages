@@ -26,4 +26,5 @@ if ($api == null || $api == "" || $secret == null || $secret == "") {
 // A card payment: build $request per İyzico's schema (buyer, card, basket), then:
 //   $result = iyzico_pay($cfg, $request)
 //   if (iyzico_success($result)) { /* paymentId = $result["paymentId"] */ }
-// 3-D Secure: iyzico_3ds_init($cfg, $request) → redirect, then iyzico_3ds_complete(...).
+// 3-D Secure: iyzico_3ds_init($cfg, $request) → show the returned page; in the callback route use
+// iyzico_verify_callback() and then iyzico_3ds_complete() (see README).

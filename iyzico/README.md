@@ -2,16 +2,27 @@
 
 İyzico ödeme sistemi entegrasyonu. IYZWSv2 imzalama, 3DS, iptal/iade, kart saklama.
 
+> **Not tried against a real iyzico account.** Request signing, every endpoint path, the DELETE
+> method for card removal, the callback and payment-response signature field order, and the
+> trailing-zero price rule were each checked line-by-line against iyzico's own official PHP SDK
+> source and its current signature-validation docs page, and tested against a local stand-in
+> server. Still try the flow you use with sandbox keys before taking real payments — a live HTTP
+> round-trip has not been done.
+
+> **Earlier copies of this package could not work with iyzico** (request signature, 3-D Secure
+> completion, instalment and card deletion requests). If you installed it before, update.
+> `iyzico_3ds_complete` now takes the payment id and conversation data.
+
 ## Kurulum
 
 ```bash
-look install github.com/codlook/iyzico
+lk install github.com/codlook/look-packages/iyzico
 ```
 
 ## Hızlı Başlangıç
 
 ```lk
-use "pkg/codlook/iyzico/iyzico.lk";
+use "pkg/iyzico/iyzico.lk";
 
 $iyzico = iyzico_config("api-key", "secret-key", true); // true = sandbox
 
@@ -64,6 +75,33 @@ if (iyzico_success($result)) {
 }
 ```
 
+## 3-D Secure callback
+
+**If your application uses `session::` or `cookie::`**, add `csrf::exempt("/iyzico/callback")`: iyzico's
+POST carries no CSRF token and would get `403`. Add it only then, because any use of `csrf::` turns
+the protection on for the whole application. An exempted route cannot use the session or cookies.
+Exempt only a route that verifies the provider's signature before it does anything: on a route
+that does not, the exemption simply removes the protection.
+
+```lk
+route("POST", "/iyzico/callback", function() use ($iyzico) {
+    $post = [
+        "conversationData" => request::post("conversationData"),
+        "conversationId"   => request::post("conversationId"),
+        "mdStatus"         => request::post("mdStatus"),
+        "paymentId"        => request::post("paymentId"),
+        "status"           => request::post("status"),
+        "signature"        => request::post("signature")
+    ]
+    if (!iyzico_verify_callback($iyzico, $post)) { return response::error(400, "bad signature") }
+    if ($post["status"] != "success" || $post["mdStatus"] != "1") { return response::error(402, "3-D Secure failed") }
+
+    $result = iyzico_3ds_complete($iyzico, $post["conversationId"], $post["paymentId"], $post["conversationData"])
+    if (!iyzico_success($result) || !iyzico_verify_payment($iyzico, $result)) { return response::error(402, "payment failed") }
+    # Compare $result["price"] and $result["basketId"] with your order, and handle each order once.
+})
+```
+
 ## Fonksiyonlar
 
 ### Yapılandırma
@@ -76,8 +114,10 @@ if (iyzico_success($result)) {
 |-----------|----------|
 | `iyzico_pay($config, $request)` | Direkt ödeme (3DS'siz) |
 | `iyzico_pay_retrieve($config, $payment_id, $conv_id)` | Ödeme sorgula |
-| `iyzico_3ds_init($config, $request)` | 3DS başlat — htmlContent döner |
-| `iyzico_3ds_complete($config, $conv_id, $result)` | 3DS callback sonrası tamamla |
+| `iyzico_3ds_init($config, $request)` | 3DS başlat — `threeDSHtmlContent` döner (base64; `crypto::base64_decode` ile çöz) |
+| `iyzico_3ds_complete($config, $conv_id, $payment_id, $conversation_data)` | 3DS callback sonrası tamamla |
+| `iyzico_verify_callback($config, $post)` → bool | Is the callback POST signed by iyzico? |
+| `iyzico_verify_payment($config, $result)` → bool | Is the payment answer signed by iyzico? |
 
 ### İptal / İade
 | Fonksiyon | Açıklama |

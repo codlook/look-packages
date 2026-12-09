@@ -13,6 +13,9 @@
 > completion, instalment and card deletion requests). If you installed it before, update.
 > `iyzico_3ds_complete` now takes the payment id and conversation data.
 
+> **Webhooks are not supported.** The package has no function to verify the signature of an iyzico
+> webhook; `iyzico_verify_callback` covers the 3-D Secure callback only.
+
 ## Kurulum
 
 ```bash
